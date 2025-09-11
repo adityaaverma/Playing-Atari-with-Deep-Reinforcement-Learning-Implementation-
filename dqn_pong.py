@@ -75,7 +75,7 @@ class Agent:
         self.total_reward=0.0
 
     @torch.no_grad()
-    def play_step(self,net:dqn_model.DQN,epsilon:float=0.0)->tt.Optional[float]:
+    def play_step(self,net:dqn_model.DQN,device:torch.device,epsilon:float=0.0)->tt.Optional[float]:
         done_reward=False
 
         if np.random.random()<epsilon:
@@ -156,7 +156,48 @@ if __name__=="__main__":
     frame_idx=0
     ts_frame=0
     ts=time.time()
-    best_m_rewards=None
+    best_m_reward=None
+
+    while True:
+        frame_idx+=1
+        epsilon=max(EPSILON_FINAL,EPSILON_START-frame_idx/EPSILON_DECAY_LAST_FRAME)
+        reward=agent.play_step(net,device,epsilon)
+        if reward is not None:
+            total_rewards.append(reward)
+            speed=frame_idx-ts_frame/(time.time()-ts)
+            ts_frame=frame_idx
+            ts=time.time()
+            m_reward=np.mean(total_rewards[-100:])
+            print(f"{frame_idx}: done {len(total_rewards)} games, reward {reward:.3f}, "
+                  f"eps {epsilon:.2f}, speed {speed:.2f} f/s")
+            
+            writer.add_scalar("epsilon", epsilon,frame_idx)
+            writer.add_scalar("speed",speed,frame_idx)
+            writer.add_scalar("reward_100",m_reward,frame_idx)
+            writer.add_scalar("reward",reward,frame_idx)
+
+            if best_m_reward is None or best_m_reward<m_reward:
+                torch.save(net.state_dict(),args.env+"-best_%.0f.dat" % m_reward)
+                if best_m_reward is not None:
+                    print(f"Best mean reward updated {best_m_reward:.3f}->{m_reward:.3f}")
+                best_m_reward=m_reward
+            if m_reward>MEAN_REWARD_BOUND:
+                print(f"Solved in {frame_idx} frames!")
+                break
+        if len(buffer)<REPLAY_START_SIZE:
+            continue
+        if frame_idx%SYNC_TARGET_FRAMES==0:
+            tgt_net.load_state_dict(net.state_dict())
+
+        optimizer.zero_grad()
+        batch=buffer.sample(BATCH_SIZE)
+        loss_t=calc_loss(batch,net,tgt_net,device)
+        loss_t.backward()
+        optimizer.step()
+    writer.close()
+
+
+            
 
     
 
